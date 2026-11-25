@@ -1,0 +1,64 @@
+{
+  "source": "icc2023.pdf",
+  "embedding_model": "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+  "distance_metric": "squared_l2",
+  "max_distance": 16.0,
+  "top_k": 5,
+  "cases": [
+    {
+      "query": "Fluid Antenna Systems with Outdated Channel Estimates",
+      "expected_page": 1,
+      "observed_page_distance": 0.0
+    },
+    {
+      "query": "How do outdated channel estimates affect outage probability in fluid antenna systems?",
+      "expected_page": 2,
+      "observed_page_distance": 8.842
+    },
+    {
+      "query": "过时的信道估计如何影响流体天线系统的中断概率？",
+      "expected_page": 2,
+      "observed_page_distance": 12.172
+    },
+    {
+      "query": "the achieved diversity order and outage gain as the correlation coefficients get smaller",
+      "expected_page": 3,
+      "observed_page_distance": 7.3
+    },
+    {
+      "query": "What does Figure 3 plot for W = 0.8? Outage probability versus SNR",
+      "expected_page": 5,
+      "observed_page_distance": 6.901
+    },
+    {
+      "query": "对于较小的流体天线尺寸 W = 0.2，空间相关性和中断增益有什么变化？",
+      "expected_page": 5,
+      "observed_page_distance": 10.014
+    },
+    {
+      "query": "Medieval Frankish pottery glaze composition and medieval kiln temperatures",
+      "expected_page": null,
+      "observed_nearest_distance": 28.281
+    },
+    {
+      "query": "中世纪陶器釉料的成分和烧制温度是什么？",
+      "expected_page": null,
+      "observed_nearest_distance": 24.676
+    },
+    {
+      "query": "如何烘焙黑森林蛋糕？",
+      "expected_page": null,
+      "observed_nearest_distance": 31.501
+    },
+    {
+      "query": "What caused the collapse of the Western Roman Empire?",
+      "expected_page": null,
+      "observed_nearest_distance": 30.274
+    },
+    {
+      "query": "PostgreSQL B-tree index and MVCC transaction isolation",
+      "expected_page": null,
+      "observed_nearest_distance": 21.983
+    }
+  ]
+}

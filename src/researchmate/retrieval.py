@@ -1,4 +1,4 @@
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from hashlib import sha256
 from pathlib import Path
 from threading import Lock
@@ -14,6 +14,18 @@ from .pdf import PdfChunk, load_pdf_chunks
 
 
 _chroma_init_lock = Lock()
+
+
+@dataclass(frozen=True)
+class PdfSearchResult:
+    chunks: list[PdfChunk]
+    index_empty: bool = False
+
+    @property
+    def no_hits_message(self) -> str:
+        if self.index_empty:
+            return "当前模型的索引为空，请先用 ingest 导入 PDF。"
+        return "本地索引中没有找到相关 PDF 片段。"
 
 
 def _embedding_model(settings: Settings) -> TextEmbedding:
@@ -70,6 +82,10 @@ def ingest_pdf(path: Path, settings: Settings) -> tuple[int, int]:
 
 
 def search_documents(query: str, settings: Settings, top_k: int = 5) -> list[PdfChunk]:
+    return search_pdf_index(query, settings, top_k).chunks
+
+
+def search_pdf_index(query: str, settings: Settings, top_k: int = 5) -> PdfSearchResult:
     query = query.strip()
     if not query:
         raise ValueError("请输入要检索的问题。")
@@ -79,25 +95,31 @@ def search_documents(query: str, settings: Settings, top_k: int = 5) -> list[Pdf
     collection = _open_collection(settings)
     count = collection.count()
     if not count:
-        return []
+        return PdfSearchResult([], index_empty=True)
 
     vector = next(_embedding_model(settings).embed([query])).tolist()
     result = collection.query(
         query_embeddings=[vector],
         n_results=min(top_k, count),
-        include=["documents", "metadatas"],
+        include=["documents", "metadatas", "distances"],
     )
-    return [
+    chunks = [
         PdfChunk(**metadata, text=text)
-        for text, metadata in zip(result["documents"][0], result["metadatas"][0], strict=True)
+        for text, metadata, distance in zip(
+            result["documents"][0], result["metadatas"][0], result["distances"][0], strict=True
+        )
+        if distance <= settings.pdf_max_distance
     ]
+    return PdfSearchResult(chunks)
 
 
 def make_pdf_tool(settings: Settings):
     @tool(response_format="content_and_artifact")
     def search_pdf(query: str) -> tuple[str, dict]:
         """在用户已导入的本地 PDF 中查找原文片段和页码。"""
-        chunks = search_documents(query, settings, top_k=5)
+        result = search_pdf_index(query, settings, top_k=5)
+        if not result.chunks:
+            return result.no_hits_message, {"evidence": [], "status": result.no_hits_message}
 
         evidence = [
             Evidence(
@@ -107,11 +129,8 @@ def make_pdf_tool(settings: Settings):
                 content=chunk.text,
                 page=chunk.page,
             )
-            for chunk in chunks
+            for chunk in result.chunks
         ]
-
-        if not evidence:
-            return "本轮本地检索没有返回片段。", {"evidence": []}
 
         content = "\n\n".join(
             f"[{item.source_id}]\n"

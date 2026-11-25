@@ -16,7 +16,7 @@ from pypdf.errors import PdfReadError
 from .agent import ask, build_agent
 from .config import Settings, load_settings
 from .evidence import Evidence
-from .retrieval import ingest_pdf, make_pdf_tool, search_documents
+from .retrieval import ingest_pdf, make_pdf_tool, search_pdf_index
 from .web_search import make_web_tool
 
 
@@ -112,18 +112,18 @@ def main() -> int:
     commands.add_parser("chat", help="开始可连续追问的对话")
     args = parser.parse_args()
 
-    settings = load_settings()
     try:
+        settings = load_settings()
         if args.command == "ingest":
             added, existing = ingest_pdf(args.pdf, settings)
             print(f"{args.pdf.name}：新增 {added} 个文本块，已存在 {existing} 个。")
             return 0
 
         if args.command == "search":
-            hits = search_documents(args.query, settings, args.top_k)
-            if not hits:
-                print("当前模型的索引为空，请先用 ingest 导入 PDF。")
-            for index, hit in enumerate(hits, start=1):
+            result = search_pdf_index(args.query, settings, args.top_k)
+            if not result.chunks:
+                print(result.no_hits_message)
+            for index, hit in enumerate(result.chunks, start=1):
                 print(f"[{index}] {hit.title} · 第 {hit.page} 页\n{hit.text}\n")
             return 0
 

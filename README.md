@@ -26,6 +26,7 @@ New-Item -ItemType Directory -Force -Path .\data\documents | Out-Null
 | `TAVILY_API_KEY` | Tavily 密钥，用于联网问答和混合问答。 |
 | `EMBEDDING_MODEL` | 本地向量模型，默认是 `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`。 |
 | `CHROMA_DIR` | 本地向量索引目录，默认是 `data/chroma/`。 |
+| `PDF_MAX_DISTANCE` | PDF 检索距离上限，按默认模型和 Chroma 的平方 L2 距离校准为 `16.0`。值越小，筛选越严格。更换 Embedding 模型后请用自己的资料重新校准。 |
 | `OPENAI_API_KEY` | 预留项。使用 Z.AI 和本地 FastEmbed 时可以留空。 |
 
 ## 导入并检索本地 PDF
@@ -37,7 +38,7 @@ uv run python -m researchmate.cli ingest ".\data\documents\研究 资料.pdf"
 uv run python -m researchmate.cli search "这份资料的主要结论是什么？" --top-k 3
 ```
 
-`ingest` 显示新增和已存在的文本块数。同一份 PDF 再次导入时，已入库的文本块会被跳过。`search` 显示文件名、页码和文本片段。页码从 1 开始，按 PDF 阅读器里的物理页序计算。扫描件需先做 OCR。
+`ingest` 显示新增和已存在的文本块数。同一份 PDF 再次导入时，已入库的文本块会被跳过。`search` 显示通过相关性筛选的文件名、页码和文本片段，并区分“索引为空”和“没有找到相关 PDF 片段”。页码从 1 开始，按 PDF 阅读器里的物理页序计算。扫描件需先做 OCR。
 
 文本向量由 FastEmbed 在本机 CPU 上生成。模型缓存保存在 `data/models/`，缺少模型文件时会在首次使用时下载。Chroma 索引保存在本地，退出程序后仍可复用。更换 `EMBEDDING_MODEL` 后，需要重新导入要用该模型检索的 PDF。
 
@@ -62,7 +63,7 @@ uv run python -m researchmate.cli chat
 
 有效引用会出现在正文和末尾的来源列表里。PDF 来源显示文件名和页码，网页来源显示标题和本轮搜索返回的链接。混合问答跑通时，正文会同时出现 `[pdf_...]` 和 `[web_...]`。
 
-`chat` 在内存中保留最近 10 轮问答。输入 `/exit` 或按 `Ctrl+C` 结束当前会话。向量检索在本机完成，生成回答时模型会收到本轮检索到的 PDF 摘录。联网工具会把搜索关键词发送给 Tavily。
+`chat` 在内存中保留最近 10 轮问答。输入 `/exit` 或按 `Ctrl+C` 结束当前会话。`ask` 禁用网页搜索。在 `chat` 中可以说“只用本地 PDF 回答，不要联网”来禁用当轮的网页搜索。向量检索在本机完成，生成回答时模型会收到本轮检索到的 PDF 摘录。联网工具会把搜索关键词发送给 Tavily。
 
 ## 常见问题
 
@@ -71,7 +72,10 @@ uv run python -m researchmate.cli chat
 - **Tavily 代理连接失败**：经过代理的请求出现代理错误或超时时，程序会仅对 `api.tavily.com` 直连重试一次。终端会显示最终的联网错误。
 - **超出工具或执行步数上限**：缩小这一轮的任务范围，例如只比较两篇论文的研究目标。
 
-## 待办
+## 检索边界测试
 
-- [ ] **在工具层落实 PDF 专用模式和禁网要求。** 目前“只用本地 PDF，不要联网”主要靠提示词约束，Agent 仍可调用 `web_search`，网页引用也可能出现在答案里。后续让 PDF 专用模式和明确禁网的请求在工具层阻止网页搜索。验收时模拟模型请求 `web_search`，确认没有发出联网请求，答案也没有网页引用。
-- [ ] **给本地检索增加相关性筛选。** 目前索引有内容时，检索会返回最接近的若干片段。已经复现用中世纪陶器釉料搜索时仍返回 `icc2023.pdf` 的摘录。后续让明显无关的查询返回“没有相关资料”，并用相关查询确认仍能命中正确页码。
+```powershell
+uv run python -m unittest discover -s tests -v
+```
+
+测试模拟模型强行调用被禁用的网页工具，并验证 PDF 相关性筛选和无结果提示。默认阈值的真实 PDF 标注和测量记录见 [检索校准样例](./tests/pdf_relevance_cases.json)。

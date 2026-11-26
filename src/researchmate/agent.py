@@ -6,7 +6,7 @@ from langchain.agents import create_agent
 from langchain.agents.middleware import AgentMiddleware, ToolCallLimitMiddleware
 from langchain.messages import AIMessage, HumanMessage, ToolMessage
 
-from .evidence import CITATION_PATTERN, Evidence, validate_citations
+from .evidence import Evidence, mark_unknown_citations, validate_citations
 
 SYSTEM_PROMPT = """
 你是 ResearchMate，负责帮助用户查找和理解资料。
@@ -23,7 +23,7 @@ SYSTEM_PROMPT = """
 """
 
 _PDF_REQUEST = re.compile(
-    r"(?:根据|依据|参考|检索|查阅|查找|查询|查|引用)\s*"
+    r"(?:根据|依据|参考|检索|查阅|查找|查询|查|引用|总结|概括|解读|分析)\s*"
     r"(?:(?:我(?:已)?(?:导入|上传)的|本地)\s*(?:PDF|文档|资料|论文|索引)"
     r"|(?:这份|这篇|该|我的)?\s*PDF)"
     r"|(?:我(?:已)?(?:导入|上传)的|本地)\s*(?:PDF|文档|资料|论文)\s*(?:中|里)"
@@ -33,8 +33,8 @@ _PDF_REQUEST = re.compile(
     re.IGNORECASE,
 )
 _WEB_REQUEST = re.compile(
-    r"(?:联网|上网|在线|网上)\s*(?:搜索|搜|查询|查找|查阅|查证|查|检索|验证|核实)"
-    r"|(?:搜索|查找|查询|查阅|查|参考|结合|对照|对比|与|和)\s*(?:一下\s*)?(?:最新\s*)?"
+    r"(?:联网|上网|在线|网上)\s*(?:搜索|搜|查询|查找|查阅|查证|查|检索|验证|核实|了解)"
+    r"|(?:搜索|搜|查找|查询|查阅|查|参考|结合|对照|对比|与|和)\s*(?:一下\s*)?(?:最新\s*)?"
     r"(?:公开资料|官方资料|官方文档|官网|网页|网上资料|网络资料|在线资料)"
 )
 _PDF_COMPARISON = re.compile(r"(?:比较|对比|对照|结合)\s*(?:一下\s*)?PDF\s*(?:和|与|及)", re.IGNORECASE)
@@ -57,6 +57,26 @@ _PDF_ONLY_REQUEST = re.compile(
 @dataclass(frozen=True)
 class _SearchPermissions:
     allow_web: bool
+
+
+@dataclass(frozen=True)
+class SourceRequirements:
+    require_pdf: bool
+    require_web: bool
+    allow_web: bool
+
+
+def resolve_sources(question: str, *, require_pdf: bool = False, require_web: bool = False) -> SourceRequirements:
+    pdf_only = _PDF_ONLY_REQUEST.search(question) is not None
+    allow_web = not pdf_only and _NO_WEB_REQUEST.search(question) is None and (not require_pdf or require_web)
+    needs_web = allow_web and (require_web or _WEB_REQUEST.search(question) is not None)
+    needs_pdf = (
+        require_pdf
+        or pdf_only
+        or _PDF_REQUEST.search(question) is not None
+        or (needs_web and _PDF_COMPARISON.search(question) is not None)
+    )
+    return SourceRequirements(needs_pdf, needs_web, allow_web)
 
 
 class _SearchPermissionMiddleware(AgentMiddleware):
@@ -117,19 +137,8 @@ def ask(
     if not question:
         raise ValueError("请输入问题。")
 
-    pdf_only = _PDF_ONLY_REQUEST.search(question) is not None
-    allow_web = (
-        not pdf_only
-        and _NO_WEB_REQUEST.search(question) is None
-        and (not require_pdf or require_web)
-    )
-    needs_web = allow_web and (require_web or _WEB_REQUEST.search(question) is not None)
-    needs_pdf = (
-        require_pdf
-        or pdf_only
-        or _PDF_REQUEST.search(question) is not None
-        or (needs_web and _PDF_COMPARISON.search(question) is not None)
-    )
+    sources = resolve_sources(question, require_pdf=require_pdf, require_web=require_web)
+    needs_pdf, needs_web, allow_web = sources.require_pdf, sources.require_web, sources.allow_web
     prompt = question
     if needs_pdf and needs_web:
         prompt = f"请分别检索本地 PDF 和公开网页，再根据本轮证据回答。\n{question}"
@@ -198,10 +207,4 @@ def ask(
             return "本轮没有可核实的 PDF 引用，暂时无法根据 PDF 回答。" + source_notes, [], unknown
         return "本轮没有可核实的网页引用，暂时无法根据网页回答。" + source_notes, [], unknown
 
-    if unknown:
-        unknown_ids = set(unknown)
-        answer = CITATION_PATTERN.sub(
-            lambda match: "（引用未核实）" if match[1] in unknown_ids else match[0],
-            answer,
-        )
-    return answer, cited, unknown
+    return mark_unknown_citations(answer, unknown), cited, unknown

@@ -119,7 +119,9 @@ def make_pdf_tool(settings: Settings):
         """在用户已导入的本地 PDF 中查找原文片段和页码。"""
         result = search_pdf_index(query, settings, top_k=5)
         if not result.chunks:
-            return result.no_hits_message, {"evidence": [], "status": result.no_hits_message}
+            return result.no_hits_message, {
+                "evidence": [], "status": result.no_hits_message, "retryable": not result.index_empty,
+            }
 
         evidence = [
             Evidence(

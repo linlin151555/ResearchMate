@@ -63,6 +63,8 @@ uv run python -m researchmate.cli chat
 
 有效引用会出现在正文和末尾的来源列表里。PDF 来源显示文件名和页码，网页来源显示标题和本轮搜索返回的链接。混合问答跑通时，正文会同时出现 `[pdf_...]` 和 `[web_...]`。
 
+问答由 LangGraph 工作流依次处理任务分类、取证、撰写和引用检查。普通问题直接撰写答案。资料类问题最多补查一轮，只补查缺失且可以重试的来源。混合对比如果仍只找到一类出处，会说明缺项并展示可核实的摘录。
+
 `chat` 在内存中保留最近 10 轮问答。输入 `/exit` 或按 `Ctrl+C` 结束当前会话。`ask` 禁用网页搜索。在 `chat` 中可以说“只用本地 PDF 回答，不要联网”来禁用当轮的网页搜索。向量检索在本机完成，生成回答时模型会收到本轮检索到的 PDF 摘录。联网工具会把搜索关键词发送给 Tavily。
 
 ## 常见问题
@@ -78,4 +80,4 @@ uv run python -m researchmate.cli chat
 uv run python -m unittest discover -s tests -v
 ```
 
-测试模拟模型强行调用被禁用的网页工具，并验证 PDF 相关性筛选和无结果提示。默认阈值的真实 PDF 标注和测量记录见 [检索校准样例](./tests/pdf_relevance_cases.json)。
+测试覆盖普通、PDF、网页和混合四条路径，以及禁网、单边失败、旧引用和检索边界。默认阈值的真实 PDF 标注和测量记录见 [检索校准样例](./tests/pdf_relevance_cases.json)。

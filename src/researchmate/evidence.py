@@ -37,6 +37,16 @@ def validate_citations(
     return cited, unknown
 
 
+def mark_unknown_citations(answer: str, unknown: list[str]) -> str:
+    if not unknown:
+        return answer
+    unknown_ids = set(unknown)
+    return CITATION_PATTERN.sub(
+        lambda match: "（引用未核实）" if match[1] in unknown_ids else match[0],
+        answer,
+    )
+
+
 if __name__ == "__main__":
     pdf = Evidence(
         source_id="pdf_demo_p3_c1",

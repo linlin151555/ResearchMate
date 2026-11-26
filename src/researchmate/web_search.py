@@ -23,6 +23,10 @@ from .evidence import Evidence
 class WebSearchError(RuntimeError):
     """联网搜索无法完成。"""
 
+    def __init__(self, message: str, *, retryable: bool = True):
+        super().__init__(message)
+        self.retryable = retryable
+
 
 class _TavilyProxyFallbackAdapter(HTTPAdapter):
     def __init__(self) -> None:
@@ -60,7 +64,7 @@ def web_search(
         raise ValueError("网页搜索结果数必须在 1 到 20 之间。")
     api_key = (api_key or "").strip()
     if not api_key:
-        raise WebSearchError("缺少 TAVILY_API_KEY，请在 .env 中配置。")
+        raise WebSearchError("缺少 TAVILY_API_KEY，请在 .env 中配置。", retryable=False)
 
     try:
         with Session() as session:
@@ -75,9 +79,9 @@ def web_search(
                 timeout=15,
             )
     except (InvalidAPIKeyError, ForbiddenError):
-        raise WebSearchError("Tavily 鉴权失败，请检查 API Key 和账户权限。") from None
+        raise WebSearchError("Tavily 鉴权失败，请检查 API Key 和账户权限。", retryable=False) from None
     except UsageLimitExceededError:
-        raise WebSearchError("Tavily 搜索额度不足或请求过于频繁。") from None
+        raise WebSearchError("Tavily 搜索额度不足或请求过于频繁。", retryable=False) from None
     except TavilyTimeoutError:
         raise WebSearchError("Tavily 搜索超时，请稍后重试。") from None
     except BadRequestError:
@@ -136,7 +140,9 @@ def make_web_tool(settings: Settings):
         """用适合公开检索的关键词搜索网页，返回标题、链接和摘录。"""
         try:
             evidence = web_search(query, api_key=settings.tavily_api_key)
-        except (ValueError, WebSearchError) as error:
+        except WebSearchError as error:
+            return str(error), {"evidence": [], "error": str(error), "retryable": error.retryable}
+        except ValueError as error:
             return str(error), {"evidence": [], "error": str(error)}
         if not evidence:
             return "本次联网搜索没有找到可引用的网页结果。", {"evidence": []}

@@ -8,6 +8,7 @@ dependencies = [
     "langchain>=1,<2",
     "langchain-openai",
     "langchain-text-splitters",
+    "langgraph>=1,<2",
     "pypdf",
     "python-dotenv",
     "requests>=2.34.2",

@@ -6,25 +6,24 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from chromadb.errors import ChromaError
-from langchain.agents.middleware.tool_call_limit import ToolCallLimitExceededError
 from langchain.messages import AIMessage, HumanMessage
 from langchain_openai import ChatOpenAI
 from langgraph.errors import GraphRecursionError
 from openai import APIConnectionError, APIStatusError, APITimeoutError
 from pypdf.errors import PdfReadError
 
-from .agent import ask, build_agent
 from .config import Settings, load_settings
 from .evidence import Evidence
 from .retrieval import ingest_pdf, make_pdf_tool, search_pdf_index
 from .web_search import make_web_tool
+from .workflow import build_workflow, run_workflow
 
 
 _CLI_ERRORS = (ChromaError, PdfReadError, OSError, ValueError, RuntimeError)
 _HISTORY_TURNS = 10
 
 
-def _build_configured_agent(settings: Settings):
+def _build_configured_workflow(settings: Settings):
     base_url = os.getenv("ZAI_BASE_URL", "").strip()
     api_key = os.getenv("ZAI_API_KEY", "").strip()
     if not settings.llm_model or not base_url or not api_key:
@@ -38,18 +37,18 @@ def _build_configured_agent(settings: Settings):
         timeout=30,
         max_retries=2,
     )
-    return build_agent(model, tools=[make_pdf_tool(settings), make_web_tool(settings)])
+    return build_workflow(model, tools=[make_pdf_tool(settings), make_web_tool(settings)])
 
 
 def _run_question(
-    agent,
+    workflow,
     question: str,
     history: Sequence[HumanMessage | AIMessage] = (),
     *,
     require_pdf: bool = False,
 ) -> tuple[str, list[Evidence], list[str]]:
     try:
-        return ask(agent, question, history, require_pdf=require_pdf)
+        return run_workflow(workflow, question, history, require_pdf=require_pdf)
     except APITimeoutError as error:
         raise RuntimeError("Z.AI 请求在自动重试后仍然超时，请稍后再试。") from error
     except APIConnectionError as error:
@@ -60,8 +59,8 @@ def _run_question(
         if error.status_code in (401, 403):
             raise RuntimeError(f"Z.AI 返回 HTTP {error.status_code}，请检查 API Key 和调用权限。") from error
         raise RuntimeError(f"Z.AI 请求失败（HTTP {error.status_code}）。") from error
-    except (ToolCallLimitExceededError, GraphRecursionError) as error:
-        raise RuntimeError("本轮超过工具调用或执行步数上限，请把问题拆成更小的范围。") from error
+    except GraphRecursionError as error:
+        raise RuntimeError("本轮超过工作流执行步数上限，请把问题拆成更小的范围。") from error
 
 
 def _print_answer(answer: str, cited: list[Evidence], unknown: list[str]) -> None:
@@ -77,7 +76,7 @@ def _print_answer(answer: str, cited: list[Evidence], unknown: list[str]) -> Non
         print("\n未核实的引用编号：", ", ".join(unknown))
 
 
-def _chat(agent) -> int:
+def _chat(workflow) -> int:
     history: deque[HumanMessage | AIMessage] = deque(maxlen=_HISTORY_TURNS * 2)
     print("ResearchMate 对话。输入 /exit 结束。")
     try:
@@ -88,7 +87,7 @@ def _chat(agent) -> int:
             if not question:
                 continue
             try:
-                answer, cited, unknown = _run_question(agent, question, tuple(history))
+                answer, cited, unknown = _run_question(workflow, question, tuple(history))
             except _CLI_ERRORS as error:
                 print(f"错误：{error}", file=sys.stderr)
                 continue
@@ -127,11 +126,11 @@ def main() -> int:
                 print(f"[{index}] {hit.title} · 第 {hit.page} 页\n{hit.text}\n")
             return 0
 
-        agent = _build_configured_agent(settings)
+        workflow = _build_configured_workflow(settings)
         if args.command == "ask":
-            _print_answer(*_run_question(agent, args.question, require_pdf=True))
+            _print_answer(*_run_question(workflow, args.question, require_pdf=True))
             return 0
-        return _chat(agent)
+        return _chat(workflow)
 
     except _CLI_ERRORS as error:
         parser.exit(1, f"错误：{error}\n")

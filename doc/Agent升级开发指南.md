@@ -50,7 +50,7 @@ B1 落实了 PDF 专用模式和本轮禁网限制，并让无关 PDF 查询能�
 
 1. **定义 `ResearchState`。** 用 `TypedDict` 描述字段。持续保留的字段为 `messages`，消息合并用 `add_messages`。每轮独立的字段包括 `question`、`task_type`、`allowed_tools`、`evidence`、`tool_errors`、`draft`、`final_answer`、`missing_sources`、`retrieval_retries`。在 `prepare_turn` 清理上一轮的证据、错误、草稿和计数器，保证上一轮引用不能混入这一轮。
 2. **写 `classify_task` 和路由函数。** 分类为 `general`、`pdf`、`web`、`mixed`。用户明确指定的来源和 B1 的工具权限优先。普通问题直接生成回答，其余路径进入检索节点。
-3. **写 `collect_evidence`。** 复用 `agent.py` 中现成的工具调用能力，取出本轮工具产出的 `Evidence` 和错误。将现有 `ask()` 中运行 Agent、收集证据、发布最终回答的职责拆开。子 Agent 在这个节点负责取证，流程最终回答只由下一个节点发布，避免把现有 `ask()` 的整轮回答再包装一次。
+3. **写 `collect_evidence`。** 复用 `agent.py` 中的来源判定和已有的 PDF、网页工具。模型为每类获准来源拟定检索词，工作流执行对应工具并读取 `Evidence` 与错误。完整回答由独立的生成节点产生。
 4. **写 `generate_answer` 和 `verify_answer`。** 生成节点读取本轮证据并生成草稿。验证节点复用 `validate_citations()`，检查引用编号、所需来源类型和实际来源是否匹配。PDF 页码和网页链接从工具证据填充。答案与证据是否语义一致，在评估阶段用人工标注样例核对。
 5. **写失败分支。** 初始建议最多追加一次针对缺失来源的检索，已有证据可继续使用。重复失败、工具被禁用或明确缺少密钥时，结束本轮并说明缺项。混合任务只剩单边证据时，返回可引用的单边摘录。把检索补救次数、模型 HTTP 重试和图执行步数分开记录，方便定位阻塞点。
 6. **用 `StateGraph` 编排并接入 CLI。** 建立 `build_workflow(...)`，把 `prepare_turn → classify_task → collect_evidence 或 generate_answer → verify_answer` 连起来。验证成功时结束，证据缺失且还有补救机会时回到检索节点。先给 `chat` 接新路径，确认行为一致后再接 `ask`。`ingest` 和 `search` 继续走原来的入口。
@@ -110,4 +110,4 @@ flowchart TD
 
 ## 九、第一步写什么
 
-B1 已建立禁网和 PDF 相关性测试。接下来从 **新建 `src/researchmate/workflow.py`** 开始，先定义 B2 的本轮状态和普通问答路径，再用假模型和固定证据接入 PDF、网页和混合路由。每接入一条路径就运行 B1 的回归测试。
+B1 已建立禁网和 PDF 相关性测试，B2 已接入显式工作流。接下来从 **B3 的 `sessions.py`** 开始，先用内存检查点验证会话隔离，再接 SQLite。迁移期间沿用 B1、B2 的回归测试。

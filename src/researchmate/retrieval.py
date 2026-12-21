@@ -6,6 +6,7 @@ from threading import Lock
 import chromadb
 from chromadb.api.models.Collection import Collection
 from fastembed import TextEmbedding
+from filelock import FileLock
 from langchain.tools import tool
 
 from .config import PROJECT_ROOT, Settings
@@ -35,12 +36,15 @@ def _embedding_model(settings: Settings) -> TextEmbedding:
     )
 
 
-def _open_collection(settings: Settings) -> Collection:
-    model_id = sha256(settings.embedding_model.encode("utf-8")).hexdigest()[:16]
+def _persistent_client(settings: Settings):
     # Parallel Agent tools must wait until Chroma has initialized its shared client state.
     with _chroma_init_lock:
-        client = chromadb.PersistentClient(path=str(settings.chroma_dir))
-    return client.get_or_create_collection(
+        return chromadb.PersistentClient(path=str(settings.chroma_dir))
+
+
+def _open_collection(settings: Settings) -> Collection:
+    model_id = sha256(settings.embedding_model.encode("utf-8")).hexdigest()[:16]
+    return _persistent_client(settings).get_or_create_collection(
         name=f"researchmate_pdfs_{model_id}",
         embedding_function=None,
     )
@@ -48,6 +52,17 @@ def _open_collection(settings: Settings) -> Collection:
 
 def ingest_pdf(path: Path, settings: Settings) -> tuple[int, int]:
     chunks = load_pdf_chunks(path)
+    with document_lock(chunks[0].document_id, settings):
+        return index_pdf_chunks(chunks, settings)
+
+
+def document_lock(document_id: str, settings: Settings) -> FileLock:
+    lock_dir = settings.chroma_dir / ".document-locks"
+    lock_dir.mkdir(parents=True, exist_ok=True)
+    return FileLock(lock_dir / f"{document_id}.lock", timeout=30)
+
+
+def index_pdf_chunks(chunks: list[PdfChunk], settings: Settings) -> tuple[int, int]:
     collection = _open_collection(settings)
     model = None
     added = 0
@@ -79,6 +94,17 @@ def ingest_pdf(path: Path, settings: Settings) -> tuple[int, int]:
         )
         added += len(missing)
     return added, len(chunks) - added
+
+
+def delete_document_vectors(document_id: str, settings: Settings) -> None:
+    client = _persistent_client(settings)
+    for collection in client.list_collections():
+        if collection.name.startswith("researchmate_pdfs_"):
+            collection.delete(where={"document_id": document_id})
+
+
+def document_chunk_count(document_id: str, settings: Settings) -> int:
+    return len(_open_collection(settings).get(where={"document_id": document_id}, include=[])["ids"])
 
 
 def search_documents(query: str, settings: Settings, top_k: int = 5) -> list[PdfChunk]:

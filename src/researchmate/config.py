@@ -9,6 +9,8 @@ from dotenv import load_dotenv
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_EMBEDDING_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 DEFAULT_PDF_MAX_DISTANCE = 16.0
+DEFAULT_REPORTS_DIR = PROJECT_ROOT / "data" / "reports"
+DEFAULT_UPLOADS_DIR = PROJECT_ROOT / "data" / "documents" / "uploads"
 
 
 @dataclass(frozen=True)
@@ -19,6 +21,9 @@ class Settings:
     tavily_api_key: str | None = field(repr=False)
     chroma_dir: Path
     pdf_max_distance: float = DEFAULT_PDF_MAX_DISTANCE
+    session_db: Path = PROJECT_ROOT / "data" / "sessions" / "researchmate.sqlite3"
+    reports_dir: Path = DEFAULT_REPORTS_DIR
+    uploads_dir: Path = DEFAULT_UPLOADS_DIR
 
 
 def _optional_env(name: str) -> str | None:
@@ -29,6 +34,9 @@ def load_settings() -> Settings:
     """Load the project configuration, giving environment variables precedence."""
     load_dotenv(PROJECT_ROOT / ".env", override=False)
     chroma_dir = Path(_optional_env("CHROMA_DIR") or "data/chroma").expanduser()
+    session_db = Path(_optional_env("SESSION_DB") or "data/sessions/researchmate.sqlite3").expanduser()
+    reports_dir = Path(_optional_env("REPORTS_DIR") or DEFAULT_REPORTS_DIR).expanduser()
+    uploads_dir = Path(_optional_env("UPLOADS_DIR") or DEFAULT_UPLOADS_DIR).expanduser()
     max_distance = _optional_env("PDF_MAX_DISTANCE")
     try:
         pdf_max_distance = float(max_distance) if max_distance is not None else DEFAULT_PDF_MAX_DISTANCE
@@ -44,4 +52,7 @@ def load_settings() -> Settings:
         tavily_api_key=_optional_env("TAVILY_API_KEY"),
         chroma_dir=(PROJECT_ROOT / chroma_dir).resolve(),
         pdf_max_distance=pdf_max_distance,
+        session_db=(PROJECT_ROOT / session_db).resolve(),
+        reports_dir=(PROJECT_ROOT / reports_dir).resolve(),
+        uploads_dir=(PROJECT_ROOT / uploads_dir).resolve(),
     )

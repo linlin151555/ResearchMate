@@ -4,15 +4,23 @@ version = "0.1.0"
 requires-python = ">=3.11"
 dependencies = [
     "chromadb",
+    "fastapi>=0.168.3",
     "fastembed",
+    "filelock>=4.2.12,<5",
     "langchain>=1,<2",
     "langchain-openai",
     "langchain-text-splitters",
     "langgraph>=1,<2",
+    "langgraph-checkpoint>=4.3.2,<5",
+    "langgraph-checkpoint-sqlite>=3.2.0,<4",
+    "pydantic>=2,<3",
     "pypdf",
     "python-dotenv",
+    "python-multipart>=0.0.37",
     "requests>=2.34.2",
+    "streamlit>=1.68.0",
     "tavily-python>=0.8.5",
+    "uvicorn>=0.54.0",
 ]
 
 [build-system]

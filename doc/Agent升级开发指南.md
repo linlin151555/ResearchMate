@@ -11,7 +11,7 @@
 | 对话、LLM 调用、Function Calling | CLI 可调用 Z.AI GLM，模型能通过 LangChain 调用检索工具。对应 `cli.py` 和 `agent.py`。 |
 | PDF 解析、切分、向量检索、RAG | `pdf.py` 提取带页码的片段，`retrieval.py` 用 FastEmbed 和 Chroma 建索引。真实 PDF 已验证导入、重复导入和新进程检索。 |
 | 在线搜索、Agent 自选工具 | `web_search.py` 接 Tavily，CLI 已支持在线和双来源问答。经过代理的请求失败时可以直连重试。 |
-| 带引用回答、基础会话记忆 | `evidence.py` 验证本轮引用编号，CLI 展示 PDF 页码和网页链接。同一次 `chat` 保留最近 10 轮，重启后恢复会话属于本阶段的新功能。 |
+| 带引用回答、基础会话记忆 | `evidence.py` 验证本轮引用编号，CLI 展示 PDF 页码和网页链接。B3 已实现重启后恢复会话，模型使用最近 10 轮完成的问答。 |
 
 B1 落实了 PDF 专用模式和本轮禁网限制，并让无关 PDF 查询能明确返回“没有相关资料”。后面的步骤以这两项回归测试作为迁移基线。
 
@@ -23,7 +23,7 @@ B1 落实了 PDF 专用模式和本轮禁网限制，并让无关 PDF 查询能�
 | B2. 显式 LangGraph 工作流 | 新建 `workflow.py`，调整 `agent.py`、`cli.py` | 普通、PDF、在线、混合四条路径有明确的节点和退出条件。 |
 | B3. 会话与执行状态持久化 | 新建 `sessions.py`，调整 `workflow.py`、`config.py`、`cli.py` | 相同会话 ID 可跨进程继续，不同会话互相隔离。 |
 | B4. 报告与人工审批 | 新建 `reports.py`，调整 `workflow.py`、`cli.py` | CLI 能预览报告，重启后能批准或拒绝，只有批准才写报告。 |
-| B5. 日志、回归测试和评估 | 新建 `tests/eval_cases.json`、`tests/test_*.py`，更新 `README.md` | 核心逻辑可离线回归，真实接口可单独冒烟测试。 |
+| B5. 日志、回归测试和评估 | `evaluation.py`、评估案例和 `tests/test_*.py` | 核心逻辑可离线回归，检索和生成的质量指标可按案例评分。 |
 | B6. API 与界面交付 | 新建 `api.py`、`ui/app.py` | 界面复用同一工作流，能问答、查看引用、预览和审批报告。 |
 
 ## 三、B1 · 先补现有检索的两个边界
@@ -73,7 +73,7 @@ flowchart TD
 1. **新建 `sessions.py`。** 封装本地检查点连接，让连接在编译和运行图期间保持打开。先用内存检查点写测试，再接 `langgraph-checkpoint-sqlite` 的 `SqliteSaver`。接入依赖时以项目当前锁定的 LangGraph 版本验证兼容性。
 2. **修改 `config.py`、`.env.example` 和 `.gitignore`。** 增加会话数据库路径，例如 `data/sessions/researchmate.sqlite3`，忽略生成目录。SQLite 保存对话和流程检查点，现有 Chroma 继续保存 PDF 向量。密钥继续从本地配置读取。
 3. **修改 `workflow.py`。** 用 `compile(checkpointer=...)` 编译图，根据调用方传来的 `thread_id` 读取对应状态。每次提问只提交新消息。截取一段近期消息给模型，保留当前 CLI 的最近 10 轮体验。
-4. **修改 `cli.py`。** 保留 `chat` 启动方式并显示生成的会话 ID。新增计划中的 `chat --thread <ID>` 来恢复同一会话。将会话历史的来源统一成检查点，避免 CLI 内存队列与数据库同时追加同一条消息。
+4. **修改 `cli.py`。** `chat` 会显示会话 ID，使用 `chat --thread <ID>` 可跨进程打开同一会话。遇到未完成的问答时，`/resume` 从检查点继续。会话历史统一由检查点读写。
 
 **本阶段验收**　问“这篇论文在研究什么？”，退出后用同一个 ID 继续问“它的主要方法是什么？”。用新 ID 打开时应看不到前一会话历史。写 `tests/test_sessions.py`，用临时 SQLite 文件测试重启、隔离和重复消息。 [LangGraph 持久化文档](https://docs.langchain.com/oss/python/langgraph/persistence)
 
@@ -81,7 +81,7 @@ flowchart TD
 
 1. **新建 `reports.py`。** 定义 `ResearchReport`、`ReportSection` 和 `ReportReference`。字段先用标题、摘要、章节、引用编号和来源即可。用 `render_markdown(report)` 生成预览，来源列表从经过验证的证据生成。若采用 Pydantic 并在项目里直接导入，将其声明为直接依赖。
 2. **修改 `workflow.py`。** 验证通过后，普通问答直接结束。用户明确选择报告时，生成结构化草稿并再次校验引用，然后进入 `review_report`。预览时把报告 ID、版本和待审批状态放入检查点，并调用 `interrupt()` 暂停。此时报告目录里还没有该报告文件。
-3. **修改 `cli.py`。** 计划加 `/report <主题>` 生成预览，以及 `/approve <报告ID>`、`/reject <报告ID>`。CLI 从当前会话读取待处理的审批，校验报告 ID 和版本；再用相同的 `thread_id` 调用 `Command(resume=...)`。模型文字、PDF 或网页中的“同意保存”都不能当作审批。
+3. **修改 `cli.py`。** `/report <主题>` 生成预览，`/approve <报告ID>` 批准保存，`/reject <报告ID>` 拒绝保存。CLI 从当前会话读取待处理的审批，校验报告 ID 和版本，再用相同的 `thread_id` 调用 `Command(resume=...)`。系统只接受 CLI 提交的明确决定。
 4. **写 `save_report` 节点。** 只允许批准分支进入写入节点，保存前再次核对批准记录对应的报告版本。文件名用程序生成的 ID，限制写入配置的报告目录。按原子发布和幂等的要求写入文件，重复恢复时同一份报告最多产生一个文件。拒绝分支记录处理结果并结束。
 
 **本阶段验收**　同一报告能预览后拒绝，拒绝后文件不存在。另一份报告进入待审批状态后，重启并批准，只生成一个 Markdown 文件。错误会话、错误报告 ID、重复批准都要有可预期的结果。中断恢复可能从中断所在的节点开头重新执行，文件写入放在独立的保存节点。 [LangGraph 中断与审批](https://docs.langchain.com/oss/python/langgraph/interrupts)
@@ -99,7 +99,67 @@ flowchart TD
 | `tests/eval_cases.json` | 为每条样例标注问题、预期检索路径、预期源类型和关键事实。先从可逐条核对的一小批做起，再扩展到原方案的 30 条。 |
 | `README.md` | 记录会话恢复、报告审批、测试命令和本地数据目录。 |
 
-默认跑离线测试，真实 Z.AI 和 Tavily 的冒烟测试单独运行。评估先看路由正确率、相关摘录命中率、引用有效率和未经审批的写入次数。最后一项的验收值是 0。人工核对几条 PDF 页码和网页结论，确认摘录能支持答案里的事实。
+默认跑离线测试，真实 Z.AI 和 Tavily 的冒烟测试单独运行。评估还应关注路由正确率、引用有效率和未经审批的写入次数。最后一项的验收值是 0。引用编号核验和人工审批属于 B4 的流程约束。B5 的生成评估还需要核对证据是否支持答案事实。
+
+用 `uv run python -m unittest discover -s tests -v` 运行现有回归套件。需要排查具体流程时，在 CLI 子命令前加 `--log-level INFO`，例如 `uv run python -m researchmate.cli --log-level INFO chat`。日志显示会话标记、轮次 ID、节点耗时、累计工具调用数、证据数及错误类型。SQLite 会话恢复会沿用上一轮的轮次 ID。审批暂停会显示为 `waiting_for_approval`。
+
+### 检索与生成评估框架
+
+`researchmate.evaluation` 提供 `capture` 和 `score`。先采集实际证据和答案，后补人工标注，评分时直接使用保存的 JSON。今后更换模型、关键词或检索阈值可保留各次采集，分别评分比较。
+
+| 指标 | 项目评分口径 |
+| --- | --- |
+| Recall@K | 前 K 条命中的相关证据数除以所有已标注相关的证据数。 |
+| Precision@K | 前 K 条命中的相关证据数除以 K。返回不足 K 条时，空缺位置按未命中处理。 |
+| MRR | 每个案例取第一条相关证据的名次倒数，未命中计 0，再按来源对案例求均值。范围是该次采集的完整排名。 |
+| NDCG@K | 前 K 条按相关等级和名次折扣累积分数，再除以同批标注可达到的理想排序分数。 |
+| Faithfulness | 把答案拆成可核对的事实陈述。计算能由本轮上下文支持的陈述比例。 |
+| Answer Relevancy | 人工按问题要求给答案打 0、0.5 或 1 分，分别表示偏题、部分回答、完整切题。 |
+| Context Relevancy | 在已检索的证据中，计算对回答原问题有帮助的片段比例。 |
+| Context Recall | 在参考关键信息点中，计算能由已检索上下文支持的比例，即使答案没有提到该信息也可算作覆盖。 |
+
+检索等级用 `0–3` 表示从无关到关键，前三项把大于 0 的等级视为相关。未标注的结果按 0 处理，正式对比前需要尽可能补齐候选和相关证据标注。PDF 和网页各自按采集顺序评分，混合问答不合并成一个跨来源排名。生成侧采用上述人工判定口径，保留每项独立分数。 [TREC 排序评估](https://trec.nist.gov/pubs/trec28/papers/OVERVIEW.DL.pdf) · [Ragas 忠实度说明](https://docs.ragas.io/en/v0.2.9/concepts/metrics/available_metrics/faithfulness/) · [Ragas 上下文评估说明](https://docs.ragas.io/en/v0.3.8/concepts/metrics/available_metrics/nvidia_metrics/)
+
+有新资料后，在 `data/evaluation/cases.json` 写入 JSON 数组。每个案例先提供唯一的 `id` 和非空的 `question`。然后任选采集方式。
+
+```powershell
+uv run python -m researchmate.evaluation capture data/evaluation/cases.json data/evaluation/pdf-run.json --mode pdf-retrieval --top-k 10
+uv run python -m researchmate.evaluation capture data/evaluation/cases.json data/evaluation/answer-run.json --mode answer
+uv run python -m researchmate.evaluation capture data/evaluation/cases.json data/evaluation/report-run.json --mode report
+```
+
+`pdf-retrieval` 直接查 Chroma，按采集深度保存 PDF 结果。新采集文件记录 `retrieval_depth`，评分时若 K 超过该深度会提示降低 K 或重新采集。`answer` 和 `report` 使用工作流实际交给模型的证据，保留选用工具自身的检索深度和补查逻辑。`report` 等到报告预览停在审批节点便结束采集，`report_ready` 表示本次是否通过核验。评估用报告草稿放在内存中，采集命令不会批准或写入正式报告。
+
+采集后的 JSON 带有证据 ID、文本、页码或链接、最终答案以及工具失败原因。回到案例文件按需要补以下字段。下面只是结构示意，填入实际采集的 ID 和后续人工标注即可。
+
+```json
+[
+  {
+    "id": "case-id",
+    "question": "要评估的问题",
+    "expected_task_type": "pdf",
+    "relevance": {"pdf": {"实际证据 ID": 2}},
+    "reference_facts": ["标准答案需要覆盖的信息点"],
+    "generation": {
+      "trace_id": "复制当前采集记录的 trace_id",
+      "claims": [{"text": "答案中的一条事实陈述", "supported": true}],
+      "answer_relevancy": 0.5,
+      "context_usefulness": {"实际证据 ID": true},
+      "fact_coverage": [true]
+    }
+  }
+]
+```
+
+`relevance` 可以分别提供 `pdf` 和 `web` 的标签。`generation` 内各指标字段可独立标注，`context_usefulness` 覆盖本次所有上下文，`fact_coverage` 与 `reference_facts` 按顺序对齐。只给检索评分时省略 `generation`。生成判断与 `trace_id` 绑定，重新采集的答案或上下文变化后应重新判定。
+
+```powershell
+uv run python -m researchmate.evaluation score data/evaluation/cases.json data/evaluation/pdf-run.json --k 5
+```
+
+把第二个文件换成对应的答案或报告采集 JSON 即可评分。输出包括逐案例分数、各指标的均值和有效样本数。缺少标注或分母为空的指标使用 `null`，不参与均值。生成侧由人工标注支撑，本阶段先实现采集与计分，正式案例标注留待资料补齐后进行。
+
+答案和报告采集还记录实际任务路径及核验阶段发现的有效、未知引用编号数。填写 `expected_task_type` 可统计路由正确率，取值为 `general`、`pdf`、`web` 或 `mixed`。引用有效率按每例有效编号数除以该例的引用编号总数计算，再对有引用的案例求均值。审批写入规则由离线回归套件检查。
 
 ## 八、B6 · 在工作流稳定后接 FastAPI 和 Streamlit
 
@@ -110,4 +170,4 @@ flowchart TD
 
 ## 九、第一步写什么
 
-B1 已建立禁网和 PDF 相关性测试，B2 已接入显式工作流。接下来从 **B3 的 `sessions.py`** 开始，先用内存检查点验证会话隔离，再接 SQLite。迁移期间沿用 B1、B2 的回归测试。
+B1 到 B5 的工作流和评估框架已接入。B6 通过 `api.py` 提供会话、问答、文档和报告接口，`ui/app.py` 提供本地 Streamlit 页面。启动命令见 [README 的 Web 工作台说明](../README.md#web-研究工作台)。正式质量评估从补齐资料并标注相关证据与关键事实开始。

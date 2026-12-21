@@ -27,6 +27,9 @@ New-Item -ItemType Directory -Force -Path .\data\documents | Out-Null
 | `EMBEDDING_MODEL` | 本地向量模型，默认是 `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`。 |
 | `CHROMA_DIR` | 本地向量索引目录，默认是 `data/chroma/`。 |
 | `PDF_MAX_DISTANCE` | PDF 检索距离上限，按默认模型和 Chroma 的平方 L2 距离校准为 `16.0`。值越小，筛选越严格。更换 Embedding 模型后请用自己的资料重新校准。 |
+| `SESSION_DB` | `chat` 使用的本地 SQLite 会话库，默认是 `data/sessions/researchmate.sqlite3`。 |
+| `REPORTS_DIR` | 已批准的 Markdown 报告目录，默认是 `data/reports/`。 |
+| `UPLOADS_DIR` | 网页上传的 PDF 目录，默认是 `data/documents/uploads/`。 |
 | `OPENAI_API_KEY` | 预留项。使用 Z.AI 和本地 FastEmbed 时可以留空。 |
 
 ## 导入并检索本地 PDF
@@ -65,7 +68,60 @@ uv run python -m researchmate.cli chat
 
 问答由 LangGraph 工作流依次处理任务分类、取证、撰写和引用检查。普通问题直接撰写答案。资料类问题最多补查一轮，只补查缺失且可以重试的来源。混合对比如果仍只找到一类出处，会说明缺项并展示可核实的摘录。
 
-`chat` 在内存中保留最近 10 轮问答。输入 `/exit` 或按 `Ctrl+C` 结束当前会话。`ask` 禁用网页搜索。在 `chat` 中可以说“只用本地 PDF 回答，不要联网”来禁用当轮的网页搜索。向量检索在本机完成，生成回答时模型会收到本轮检索到的 PDF 摘录。联网工具会把搜索关键词发送给 Tavily。
+`ask` 禁用网页搜索。在 `chat` 中可以说“只用本地 PDF 回答，不要联网”来禁用当轮的网页搜索。向量检索在本机完成，生成回答时模型会收到本轮检索到的 PDF 摘录。联网工具会把搜索关键词发送给 Tavily。
+
+### 保存与恢复会话
+
+`chat` 启动时会打印会话 ID。输入 `/exit` 或按 `Ctrl+C` 退出后，用同一个 ID 和同一个数据库继续追问。
+
+```powershell
+uv run python -m researchmate.cli chat --thread paper-notes
+```
+
+首次使用 `paper-notes` 时会开启新会话，再次运行同一条命令会读取已保存的问答。省略 `--thread` 会生成新 ID。SQLite 保存完成的问答和工作流检查点，每次调用模型最多带上最近 10 轮历史。单次 `ask` 适合独立问题。
+
+如果一轮问答在生成期间中断，重新进入同一会话后输入 `/resume`。程序从检查点继续，已经完成并保存的节点可以复用。一个会话 ID 同时由一个 CLI 进程使用。会话 SQLite 文件包含对话和本轮检索证据，默认目录已加入 Git 忽略列表。
+
+### 预览和审批研究报告
+
+在 `chat` 会话中输入 `/report 根据本地 PDF 总结流体天线系统的研究目标`。未指定来源的报告默认检索本地 PDF。也可以明确要求联网，或对比本地 PDF 与官方资料。
+
+引用核验通过后，终端显示 Markdown 预览和报告 ID。此时草稿及审批状态保存在会话数据库中。按终端打印的命令输入 `/approve <报告ID>` 保存，或输入 `/reject <报告ID>` 拒绝。退出后用同一个 `chat --thread <ID>` 打开，可以重新查看预览并审批。
+
+批准后终端会显示文件路径。引用无效或缺少所需来源时，程序会说明核验失败，报告不会进入待审批状态。
+
+### 检索与生成评估
+
+单独用 `researchmate.evaluation` 命令采集 PDF 检索、问答或报告预览，并在补齐人工标注后离线评分。指标定义、案例字段和执行示例见 [Agent 升级开发指南](./doc/Agent升级开发指南.md#检索与生成评估框架)。
+
+### 工作流日志
+
+```powershell
+uv run python -m researchmate.cli --log-level INFO chat --thread paper-notes
+```
+
+日志写到标准错误，记录节点、耗时、累计工具调用数、证据数和错误类型。会话用简短的固定标记表示，轮次有独立 ID。审批暂停会显示 `waiting_for_approval`。
+
+## Web 研究工作台
+
+在项目根目录开两个 PowerShell 窗口。
+
+窗口一启动 FastAPI：
+
+```powershell
+uv sync --locked
+uv run uvicorn researchmate.api:app --host 127.0.0.1 --port 8000
+```
+
+窗口二启动 Streamlit：
+
+```powershell
+uv run streamlit run ui/app.py --server.address 127.0.0.1 --server.port 8501
+```
+
+打开 [研究工作台](http://127.0.0.1:8501)。左侧可以新建或按 ID 打开会话、上传 PDF 或删除网页上传的文件及其向量。主区域可以提问、查看 PDF 页码和网页链接、生成报告、批准或拒绝保存，以及下载已保存的 Markdown。接口说明见 [Swagger 文档](http://127.0.0.1:8000/docs)。
+
+网页和 CLI 共用 `SESSION_DB`、Chroma 及 `REPORTS_DIR`。可在页面中按会话 ID 接着处理 CLI 留下的报告审批。网页文档列表管理网页上传的 PDF，CLI 已导入的 PDF 也可用于网页问答。索引按文件内容去重，删除网页上传的 PDF 时会清除该内容对应的向量，磁盘上单独保留的原文件仍可重新导入。默认启动方式用于本机单用户。
 
 ## 常见问题
 

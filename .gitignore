@@ -5,3 +5,6 @@ __pycache__/
 /data/documents/
 /data/chroma/
 /data/models/
+/data/sessions/
+/data/reports/
+/data/evaluation/

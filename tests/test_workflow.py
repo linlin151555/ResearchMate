@@ -2,6 +2,8 @@ import unittest
 from contextlib import redirect_stdout
 from dataclasses import asdict
 from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -126,16 +128,16 @@ class ExplicitWorkflowTests(unittest.TestCase):
             for i, (tool_name, text) in enumerate(calls)
         ])
 
-    def workflow(self, *responses, tools=None):
+    def workflow(self, *responses, tools=None, checkpointer=None):
         model = ScriptedModel(
             messages=iter(AIMessage(content=r) if isinstance(r, str) else r for r in responses),
             tool_offers=[],
         )
-        return build_workflow(model, self.tools if tools is None else tools), model
+        return build_workflow(model, self.tools if tools is None else tools, checkpointer=checkpointer), model
 
     def test_general_skips_all_tools(self):
         graph, model = self.workflow("普通回答")
-        state = graph.invoke({"question": "什么是向量？", "messages": [HumanMessage("什么是向量？")]})
+        state = graph.invoke({"question": "什么是向量？"})
         self.assertEqual("general", state["task_type"])
         self.assertEqual("普通回答", state["final_answer"])
         self.assertEqual([], model.tool_offers)
@@ -168,10 +170,7 @@ class ExplicitWorkflowTests(unittest.TestCase):
             "PDF 部分 [pdf_example]", self.plan("web_search", "refined public topic"),
             "两类证据 [pdf_example] [web_example]",
         )
-        state = graph.invoke({
-            "question": "对比本地 PDF 和官网资料",
-            "messages": [HumanMessage("对比本地 PDF 和官网资料")],
-        })
+        state = graph.invoke({"question": "对比本地 PDF 和官网资料"})
         self.assertEqual("mixed", state["task_type"])
         self.assertEqual(1, state["retrieval_retries"])
         self.assertEqual([self.pdf, self.web], state["cited"])
@@ -229,14 +228,19 @@ class ExplicitWorkflowTests(unittest.TestCase):
             (["chat"], [self.plan("web_search"), "结论 [web_example]"], ["请联网搜索", "/exit"], "https://example.com/"),
         ):
             with self.subTest(args=args):
-                graph, _ = self.workflow(*replies)
-                with (
-                    patch("researchmate.cli.load_settings"), patch("sys.argv", ["researchmate", *args]),
-                    patch("researchmate.cli._build_configured_workflow", return_value=graph),
-                    patch("builtins.input", side_effect=user_inputs), redirect_stdout(StringIO()) as stdout,
-                ):
-                    self.assertEqual(0, main())
-                self.assertIn(source, stdout.getvalue())
+                with TemporaryDirectory() as directory:
+                    settings = SimpleNamespace(session_db=Path(directory) / "test.sqlite3")
+                    with (
+                        patch("researchmate.cli.load_settings", return_value=settings),
+                        patch("sys.argv", ["researchmate", *args]),
+                        patch(
+                            "researchmate.cli._build_configured_workflow",
+                            side_effect=lambda _, checkpointer=None: self.workflow(*replies, checkpointer=checkpointer)[0],
+                        ),
+                        patch("builtins.input", side_effect=user_inputs), redirect_stdout(StringIO()) as stdout,
+                    ):
+                        self.assertEqual(0, main())
+                    self.assertIn(source, stdout.getvalue())
 
 
 if __name__ == "__main__":

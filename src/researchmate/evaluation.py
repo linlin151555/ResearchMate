@@ -88,6 +88,15 @@ def trace_id(trace: dict) -> str:
     return sha256(serialized.encode("utf-8")).hexdigest()
 
 
+def _case_keywords(case: dict) -> str:
+    keywords = case.get("keyword_query")
+    if keywords is None:
+        return ""
+    if not isinstance(keywords, str) or not keywords.strip():
+        raise ValueError(f"{case['id']} 的 keyword_query 必须是非空字符串。")
+    return keywords.strip()
+
+
 def capture(cases: list[dict], mode: str, *, top_k: int) -> list[dict]:
     if top_k < 1:
         raise ValueError("--top-k 必须大于 0。")
@@ -95,7 +104,7 @@ def capture(cases: list[dict], mode: str, *, top_k: int) -> list[dict]:
         raise ValueError("未知采集模式。")
     if not cases:
         return []
-    from .config import load_settings
+    from .config import PARENT_CHILD_STRATEGY, load_settings
 
     settings = load_settings()
     if mode == "pdf-retrieval":
@@ -119,10 +128,12 @@ def capture(cases: list[dict], mode: str, *, top_k: int) -> list[dict]:
         task_type = None
         citations = None
         if mode == "pdf-retrieval":
+            keywords = _case_keywords(case)
+            search_args = {"keyword_query": keywords} if keywords else {}
             contexts = [
                 {"source_id": chunk.source_id, "kind": "pdf", "content": chunk.text,
                  "title": chunk.title, "page": chunk.page, "url": None}
-                for chunk in search_documents(question, settings, top_k=top_k)
+                for chunk in search_documents(question, settings, top_k=top_k, **search_args)
             ]
         else:
             inputs = {"question": question}
@@ -144,6 +155,14 @@ def capture(cases: list[dict], mode: str, *, top_k: int) -> list[dict]:
             "retrieval_depth": top_k if mode == "pdf-retrieval" else None,
             "task_type": task_type, "citations": citations,
         }
+        if settings.pdf_chunking_strategy == PARENT_CHILD_STRATEGY:
+            trace["pdf_unit"] = "parent"
+            if mode == "pdf-retrieval":
+                trace["pdf_retrieval_mode"] = settings.pdf_retrieval_mode
+                if settings.pdf_rerank_model:
+                    trace["pdf_rerank_model"] = settings.pdf_rerank_model
+                if keywords and settings.pdf_retrieval_mode != "vector":
+                    trace["keyword_query"] = keywords
         trace["trace_id"] = trace_id(trace)
         traces.append(trace)
     return traces
@@ -184,12 +203,16 @@ def score(cases: list[dict], traces: list[dict], k: int) -> dict:
         trace = by_id[case["id"]]
         if trace["question"] != case["question"]:
             raise ValueError(f"{case['id']} 的问题已修改，请重新采集。")
+        if trace.get("pdf_retrieval_mode") in ("bm25", "hybrid") and _case_keywords(case) != trace.get("keyword_query", ""):
+            raise ValueError(f"{case['id']} 的 keyword_query 已修改，请重新采集。")
         depth = trace.get("retrieval_depth")
         if trace["mode"] == "pdf-retrieval" and depth is not None and k > depth:
             raise ValueError(f"{case['id']} 的评分 K={k} 超过采集深度 {depth}，请降低 K 或重新采集。")
         relevance = case.get("relevance", {})
         if not isinstance(relevance, dict):
             raise ValueError("relevance 必须是按来源组织的标注对象。")
+        if "pdf" in relevance and case.get("pdf_unit", "chunk") != trace.get("pdf_unit", "chunk"):
+            raise ValueError(f"{case['id']} 的 PDF 标注与采集结果使用了不同的评估单位。")
         rankings = {}
         for kind, grades in relevance.items():
             if kind not in SOURCE_KINDS or not isinstance(grades, dict):

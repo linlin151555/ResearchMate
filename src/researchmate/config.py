@@ -8,6 +8,14 @@ from dotenv import load_dotenv
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_EMBEDDING_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+PARENT_CHILD_STRATEGY = "parent-child"
+PDF_RETRIEVAL_MODES = ("vector", "bm25", "hybrid")
+PDF_CHUNKING_SIZES = {
+    "legacy": (120, 24),
+    "english-prose": (120, 24),
+    "english-prose-240": (240, 48),
+    PARENT_CHILD_STRATEGY: (200, 10),
+}
 DEFAULT_PDF_MAX_DISTANCE = 16.0
 DEFAULT_REPORTS_DIR = PROJECT_ROOT / "data" / "reports"
 DEFAULT_UPLOADS_DIR = PROJECT_ROOT / "data" / "documents" / "uploads"
@@ -24,6 +32,9 @@ class Settings:
     session_db: Path = PROJECT_ROOT / "data" / "sessions" / "researchmate.sqlite3"
     reports_dir: Path = DEFAULT_REPORTS_DIR
     uploads_dir: Path = DEFAULT_UPLOADS_DIR
+    pdf_chunking_strategy: str = PARENT_CHILD_STRATEGY
+    pdf_retrieval_mode: str = "hybrid"
+    pdf_rerank_model: str | None = None
 
 
 def _optional_env(name: str) -> str | None:
@@ -44,6 +55,18 @@ def load_settings() -> Settings:
         raise ValueError("PDF_MAX_DISTANCE 必须是有限的非负数。") from None
     if not isfinite(pdf_max_distance) or pdf_max_distance < 0:
         raise ValueError("PDF_MAX_DISTANCE 必须是有限的非负数。")
+    pdf_chunking_strategy = _optional_env("PDF_CHUNKING_STRATEGY") or PARENT_CHILD_STRATEGY
+    if pdf_chunking_strategy not in PDF_CHUNKING_SIZES:
+        choices = "、".join(PDF_CHUNKING_SIZES)
+        raise ValueError(f"PDF_CHUNKING_STRATEGY 必须是以下值之一：{choices}。")
+    pdf_retrieval_mode = _optional_env("PDF_RETRIEVAL_MODE") or "hybrid"
+    if pdf_retrieval_mode not in PDF_RETRIEVAL_MODES:
+        raise ValueError("PDF_RETRIEVAL_MODE 必须是 vector、bm25 或 hybrid。")
+    if pdf_retrieval_mode == "bm25" and pdf_chunking_strategy != PARENT_CHILD_STRATEGY:
+        raise ValueError("BM25 模式需要使用 parent-child 切块策略。")
+    pdf_rerank_model = _optional_env("PDF_RERANK_MODEL")
+    if pdf_rerank_model and pdf_chunking_strategy != PARENT_CHILD_STRATEGY:
+        raise ValueError("PDF 重排需要使用 parent-child 切块策略。")
 
     return Settings(
         llm_model=_optional_env("LLM_MODEL"),
@@ -55,4 +78,7 @@ def load_settings() -> Settings:
         session_db=(PROJECT_ROOT / session_db).resolve(),
         reports_dir=(PROJECT_ROOT / reports_dir).resolve(),
         uploads_dir=(PROJECT_ROOT / uploads_dir).resolve(),
+        pdf_chunking_strategy=pdf_chunking_strategy,
+        pdf_retrieval_mode=pdf_retrieval_mode,
+        pdf_rerank_model=pdf_rerank_model,
     )

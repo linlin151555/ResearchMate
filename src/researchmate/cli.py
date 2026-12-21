@@ -139,6 +139,7 @@ def main() -> int:
     search = commands.add_parser("search", help="搜索本地索引并显示页码和片段")
     search.add_argument("query")
     search.add_argument("--top-k", type=int, default=5, metavar="N")
+    search.add_argument("--keyword-query", help="BM25 分支使用的英文关键词")
     ask_parser = commands.add_parser("ask", help="根据本地 PDF 回答问题并给出引用")
     ask_parser.add_argument("question")
     chat_parser = commands.add_parser("chat", help="开始或恢复一段对话")
@@ -155,7 +156,7 @@ def main() -> int:
             return 0
 
         if args.command == "search":
-            result = search_pdf_index(args.query, settings, args.top_k)
+            result = search_pdf_index(args.query, settings, args.top_k, keyword_query=args.keyword_query)
             if not result.chunks:
                 print(result.no_hits_message)
             for index, hit in enumerate(result.chunks, start=1):

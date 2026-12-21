@@ -154,6 +154,22 @@ class ExplicitWorkflowTests(unittest.TestCase):
         self.assertEqual([("pdf", "查一下官网")], self.calls)
         self.assertEqual([{"search_pdf"}], model.tool_offers)
 
+    def test_pdf_planner_keeps_semantic_query_and_english_keywords(self):
+        @tool(response_format="content_and_artifact")
+        def search_pdf(query: str, keyword_query: str | None = None):
+            """Record both local retrieval queries."""
+            self.calls.append((query, keyword_query))
+            return self.pdf.content, {"evidence": [asdict(self.pdf)]}
+
+        plan = AIMessage(content="", tool_calls=[{
+            "name": "search_pdf", "id": "planned-pdf",
+            "args": {"query": "流体天线的调度延迟", "keyword_query": "fluid antenna scheduling delay"},
+        }])
+        graph, model = self.workflow(plan, "根据 [pdf_example] 回答", tools=[search_pdf])
+        self.assertEqual([self.pdf], run_workflow(graph, "只根据本地 PDF 回答")[1])
+        self.assertEqual([("流体天线的调度延迟", "fluid antenna scheduling delay")], self.calls)
+        self.assertEqual([{"search_pdf"}], model.tool_offers)
+
     def test_online_mode_runs_web_only_once_even_if_model_repeats_call(self):
         graph, model = self.workflow(
             self.plan("web_search", extra_calls=(("web_search", "duplicate"), ("search_pdf", "wrong"))),

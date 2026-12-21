@@ -26,6 +26,9 @@ New-Item -ItemType Directory -Force -Path .\data\documents | Out-Null
 | `TAVILY_API_KEY` | Tavily 密钥，用于联网问答和混合问答。 |
 | `EMBEDDING_MODEL` | 本地向量模型，默认是 `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`。 |
 | `CHROMA_DIR` | 本地向量索引目录，默认是 `data/chroma/`。 |
+| `PDF_CHUNKING_STRATEGY` | 默认 `parent-child`。父块最多 800 字符、目标重叠 80，子块最多 200 字符、目标重叠 10。 |
+| `PDF_RETRIEVAL_MODE` | 父子索引默认 `hybrid`，用 RRF 融合向量与 BM25 排名。也可设为 `vector` 或 `bm25` 进行对照。 |
+| `PDF_RERANK_MODEL` | 可选 Cross-Encoder，例如 `BAAI/bge-reranker-v2-m3-int8`。启用后重排前 5 个父块，Agent 使用前 3 个。 |
 | `PDF_MAX_DISTANCE` | PDF 检索距离上限，按默认模型和 Chroma 的平方 L2 距离校准为 `16.0`。值越小，筛选越严格。更换 Embedding 模型后请用自己的资料重新校准。 |
 | `SESSION_DB` | `chat` 使用的本地 SQLite 会话库，默认是 `data/sessions/researchmate.sqlite3`。 |
 | `REPORTS_DIR` | 已批准的 Markdown 报告目录，默认是 `data/reports/`。 |
@@ -41,9 +44,11 @@ uv run python -m researchmate.cli ingest ".\data\documents\研究 资料.pdf"
 uv run python -m researchmate.cli search "这份资料的主要结论是什么？" --top-k 3
 ```
 
-`ingest` 显示新增和已存在的文本块数。同一份 PDF 再次导入时，已入库的文本块会被跳过。`search` 显示通过相关性筛选的文件名、页码和文本片段，并区分“索引为空”和“没有找到相关 PDF 片段”。页码从 1 开始，按 PDF 阅读器里的物理页序计算。扫描件需先做 OCR。
+`ingest` 显示新增和已存在的向量块数，父子策略下统计的是子块。同一份 PDF 再次导入时会跳过已入库的块。检索先查子块，再按最佳子块的排名去重并返回原始父块，`--top-k` 指返回的父块数。CLI 和 Agent 使用同一套检索逻辑，引用页码从 1 开始。扫描件需先做 OCR。
 
-文本向量由 FastEmbed 在本机 CPU 上生成。模型缓存保存在 `data/models/`，缺少模型文件时会在首次使用时下载。Chroma 索引保存在本地，退出程序后仍可复用。更换 `EMBEDDING_MODEL` 后，需要重新导入要用该模型检索的 PDF。
+混合模式下，两路各自按父块去重后再通过 RRF 排序。BM25 使用本地 SQLite FTS5，每次从当前 Chroma 子块建立临时全文索引。Agent 可在生成本地检索词时同时提供英文关键词。直接运行 CLI 搜中文问题时，可用 `--keyword-query "fluid antenna scheduling delay"` 为英文 PDF 指定关键词。
+
+文本向量由 FastEmbed 在本机 CPU 上生成。模型缓存保存在 `data/models/`，缺少模型文件时会在首次使用时下载。Chroma 按向量模型和切块策略使用各自的集合。切换 `EMBEDDING_MODEL` 或 `PDF_CHUNKING_STRATEGY` 后，要为新集合重新导入 PDF。
 
 ## 本地、联网和混合问答
 
@@ -93,6 +98,12 @@ uv run python -m researchmate.cli chat --thread paper-notes
 ### 检索与生成评估
 
 单独用 `researchmate.evaluation` 命令采集 PDF 检索、问答或报告预览，并在补齐人工标注后离线评分。指标定义、案例字段和执行示例见 [Agent 升级开发指南](./doc/Agent升级开发指南.md#检索与生成评估框架)。
+
+父子策略使用 `pdf_unit: "parent"` 的案例，相关性标注使用父块 ID。Recall、Precision、MRR 和 nDCG 都基于去重后的父块排名。旧片段标注可用旧策略复跑。
+
+PDF 直检案例可以填写 `keyword_query`，为 BM25 或混合分支提供固定关键词。对比不同检索模式时，对每种 `PDF_RETRIEVAL_MODE` 分别执行 `capture`，再使用同一批案例评分。
+
+比较 Cross-Encoder 时，用空的 `PDF_RERANK_MODEL` 和开启重排的配置分别采集 `--top-k 5`，使用不同的采集文件，再分别以 `--k 3` 和 `--k 5` 评分。重排只调整同一组候选的顺序，前 5 的 Recall 和 Precision 相同；前 3 的指标用于衡量最相关的证据是否被提前。
 
 ### 工作流日志
 

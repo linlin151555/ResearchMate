@@ -33,7 +33,11 @@ LOGGER = logging.getLogger(__name__)
 _FOLLOWUP = re.compile(r"^(?:那|所以|它|其|这(?:份|篇|个)?(?:论文|文档|内容|项工作)|上文|刚才|上一轮|继续|再说说)")
 
 _PLAN_PROMPT = {
-    "pdf": "你负责拟定一个本地 PDF 检索词。结合问题和上下文，调用 search_pdf 一次。",
+    "pdf": (
+        "结合问题和上下文，调用 search_pdf 一次。"
+        "query 是保留原语言与技术术语的语义检索词。若工具支持 keyword_query，"
+        "为英文论文提供简短的英文技术关键词，保留缩写、模型名和专有名词。"
+    ),
     "web": (
         "你负责拟定一个公开网页检索词。只用公开主题或公开论文标题，"
         "不要把 PDF 原文、个人信息、密钥或内部资料放入查询。无法拟定公开关键词时不要调用工具。"
@@ -137,7 +141,7 @@ def _retry_sources(state: ResearchState) -> list[Source]:
     ]
 
 
-def _plan_query(model, tool, source: Source, state: ResearchState, evidence: list[Evidence]) -> str:
+def _plan_query(model, tool, source: Source, state: ResearchState, evidence: list[Evidence]) -> dict[str, str]:
     context = ""
     if previous := state["queries"].get(source):
         context += f"\n上次检索词为 {previous!r}，请尝试更有针对性的关键词。"
@@ -148,10 +152,15 @@ def _plan_query(model, tool, source: Source, state: ResearchState, evidence: lis
     current = HumanMessage(content=f"当前问题：{state['question']}{context}")
     plan = model.bind_tools([tool]).invoke([SystemMessage(content=_PLAN_PROMPT[source]), *history, current])
     for call in plan.tool_calls:
-        query = call["args"].get("query")
+        args = call["args"]
+        query = args.get("query")
         if call["name"] == tool.name and isinstance(query, str) and query.strip():
-            return query.strip()
-    return state["question"] if source == "pdf" else ""
+            query_args = {"query": query.strip()}
+            keywords = args.get("keyword_query")
+            if source == "pdf" and isinstance(keywords, str) and keywords.strip():
+                query_args["keyword_query"] = keywords.strip()
+            return query_args
+    return {"query": state["question"]} if source == "pdf" else {}
 
 
 def verify_answer(state: ResearchState) -> ResearchState:
@@ -263,15 +272,15 @@ def build_workflow(model, tools, *, checkpointer=None, reports_dir: Path = DEFAU
                 errors[source] = "本轮工具不可用。"
                 unavailable.append(source)
                 continue
-            query = _plan_query(model, tool, source, state, list(evidence.values()))
-            if not query:
+            query_args = _plan_query(model, tool, source, state, list(evidence.values()))
+            if not query_args:
                 errors[source] = "没有生成可用于公开检索的查询词。"
                 continue
-            queries[source] = query
+            queries[source] = query_args["query"]
             tool_calls += 1
             try:
                 message = tool.invoke({
-                    "type": "tool_call", "name": name, "args": {"query": query}, "id": f"{source}-{retries}",
+                    "type": "tool_call", "name": name, "args": query_args, "id": f"{source}-{retries}",
                 })
             except (ChromaError, OSError, RuntimeError, ValueError) as error:
                 errors[source] = str(error)

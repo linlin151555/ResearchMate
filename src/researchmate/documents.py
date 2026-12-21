@@ -50,12 +50,12 @@ def store_upload(filename: str, content: bytes, settings: Settings) -> dict:
             with TemporaryDirectory(dir=settings.uploads_dir) as temporary:
                 staged = Path(temporary) / name
                 staged.write_bytes(content)
-                chunks = load_pdf_chunks(staged)
+                chunks = load_pdf_chunks(staged, chunking_strategy=settings.pdf_chunking_strategy)
                 directory.mkdir(exist_ok=True)
                 path = directory / name
                 staged.replace(path)
         else:
-            chunks = load_pdf_chunks(path)
+            chunks = load_pdf_chunks(path, chunking_strategy=settings.pdf_chunking_strategy)
         added, existing = index_pdf_chunks(chunks, settings)
     return {"id": document_id, "title": path.name, "added_chunks": added, "indexed_chunks": added + existing}
 
